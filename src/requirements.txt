@@ -1,0 +1,4 @@
+azure-functions
+azurefunctions-agents-extensions-agent-framework
+agent-framework-foundry
+azure-identity
