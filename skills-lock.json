@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "repo-ready": {
+      "commit": "b55f3222392004429d2942604a2db671d88fcadb",
+      "computedHash": "574b266765e2978cd9c5053b198c87f0197f3f5e79082a4718599e63cae5698d",
+      "skillPath": "skills/repo-ready/SKILL.md",
+      "source": "jongio/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
