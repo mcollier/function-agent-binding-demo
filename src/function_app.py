@@ -3,14 +3,17 @@ import logging
 import os
 
 import azure.functions as func
-from agent_framework import Agent
+from agent_framework import Agent, FunctionInvocationContext, function_middleware
 from azurefunctions.agents.extensions.agent_framework import AgentFunctionApp
+from pydantic import BaseModel
 
-import inventory
+import inventory_mcp
 from customers import get_customer_profile
-from orders import parse_triage, prepare_order, route, verify_substitutions
+from orders import TriageDecision, prepare_order, route, verify_substitutions
 
 STORAGE = "AzureWebJobsStorage"
+
+log = logging.getLogger(__name__)
 
 
 def create_chat_client():
@@ -22,6 +25,23 @@ def create_chat_client():
         model=os.environ["FOUNDRY_MODEL"],
         credential=DefaultAzureCredential(),
     )
+
+def _preview(result: object, limit: int = 200) -> str:
+    # Tool results are often a list of Content objects, whose repr is unreadable.
+    items = result if isinstance(result, (list, tuple)) else [result]
+    text = " ".join(str(item) for item in items)
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+@function_middleware
+async def log_tool_calls(context: FunctionInvocationContext, call_next) -> None:
+    """Prints every tool the agent calls, so the audience can watch it work."""
+    args = context.arguments
+    if isinstance(args, BaseModel):
+        args = args.model_dump()
+    log.info("🔧 agent called %s(%s)", context.function.name, json.dumps(args, default=str))
+    await call_next()
+    log.info("   ↳ %s returned: %s", context.function.name, _preview(context.result))
 
 
 app = AgentFunctionApp(client_factory=create_chat_client)
@@ -35,7 +55,7 @@ app = AgentFunctionApp(client_factory=create_chat_client)
 @app.queue_output(arg_name="review_out", queue_name="orders-review", connection=STORAGE)
 @app.markdown_agent(
     arg_name="order_agent",
-    agent_name="froyo-order-triage",
+    agent_name="froyo-order-triage",  # resolves to froyo-order-triage.agent.md
     tools=[get_customer_profile],
 )
 async def triage_order(
@@ -44,6 +64,8 @@ async def triage_order(
     review_out: func.Out[str],
     order_agent: Agent,
 ) -> None:
+
+    # 1. Deterministic: Validate and prepare the order before sending it to the agent.
     try:
         order = prepare_order(json.loads(msg.get_body().decode("utf-8")))
     except (ValueError, KeyError, TypeError) as e:
@@ -60,12 +82,17 @@ async def triage_order(
         )
         return
 
+    #2. Agentic: the binding provided a ready-to-use Agent. We decide when it runs.
     response = await order_agent.run(
-        json.dumps({"order": order, "task": "triage this froyo order"})
+        json.dumps({"order": order, "task": "triage this froyo order"}),
+        middleware=[log_tool_calls],
+        options={"response_format": TriageDecision},
     )
 
     try:
-        triage = verify_substitutions(parse_triage(response.text), order["customer_id"])
+        # response.value is the parsed TriageDecision; fall back to the raw text if it is None.
+        decision = response.value or TriageDecision.model_validate_json(response.text)
+        triage = verify_substitutions(decision.model_dump(by_alias=True), order["customer_id"])
     except ValueError as e:
         logging.error("Unusable agent response for %s: %s", order["order_id"], e)
         triage = {
@@ -75,7 +102,7 @@ async def triage_order(
             "customer_message": "",
         }
 
-    # The function, not the agent, decides where the order goes.
+    #3. Deterministic again: Route the order based on the agent's decision.
     output = json.dumps({"order_id": order["order_id"], "order": order, **triage})
     if route(triage["decision"]) == "orders-ready":
         ready_out.set(output)
@@ -84,31 +111,5 @@ async def triage_order(
     logging.info("Order %s -> %s", order["order_id"], triage["decision"])
 
 
-# ── Inventory MCP server (same app; consumed by the agent via mcp.json) ─────
-
-
-@app.mcp_tool()
-@app.mcp_tool_property(
-    arg_name="item_id", description="Flavor or topping id, e.g. vanilla-exception"
-)
-def check_stock(item_id: str) -> str:
-    """Check stock level and allergens for a single flavor or topping."""
-    return json.dumps(inventory.check_stock(item_id))
-
-
-@app.mcp_tool()
-@app.mcp_tool_property(arg_name="kind", description="Either 'flavor' or 'topping'")
-def list_in_stock(kind: str) -> str:
-    """List all in-stock flavors or toppings with allergens, for picking substitutes."""
-    return json.dumps(inventory.list_in_stock(kind))
-
-
-@app.mcp_resource_trigger(
-    arg_name="context",
-    uri="inventory://froyo",
-    resource_name="froyo-inventory",
-    description="Full froyo inventory with stock levels",
-    mime_type="application/json",
-)
-def inventory_resource(context) -> str:
-    return json.dumps(inventory.CATALOG)
+# The inventory MCP server lives in its own blueprint.
+app.register_functions(inventory_mcp.bp)

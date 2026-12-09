@@ -1,7 +1,9 @@
 """Deterministic order validation and canonicalisation. No model involved."""
 
-import json
 import re
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 import inventory
 from customers import find_profile
@@ -61,41 +63,33 @@ def prepare_order(payload: dict) -> dict:
     }
 
 
-DECISIONS = {"ready", "substitute", "needs_human"}
+class Substitution(BaseModel):
+    model_config = ConfigDict(strict=True, populate_by_name=True)
+
+    from_: str = Field(alias="from")
+    to: str
+
+
+class TriageDecision(BaseModel):
+    """Structured result the agent must return (used as its response_format)."""
+
+    model_config = ConfigDict(strict=True)
+
+    decision: Literal["ready", "substitute", "needs_human"]
+    substitutions: list[Substitution] = []
+    reasons: list[str] = []
+    customer_message: str = ""
+
+
 _FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
 
 
-def _str_list(value: object, field: str) -> list[str]:
-    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-        raise ValueError(f"{field} must be a list of strings")
-    return value
-
-
 def parse_triage(text: str) -> dict:
-    """Parse and validate the agent's JSON reply; raises ValueError if unusable."""
+    """Validate the agent's JSON reply; raises ValueError if unusable."""
     body = text.strip()
     if fenced := _FENCE.match(body):
         body = fenced.group(1)
-    result = json.loads(body)
-    if not isinstance(result, dict) or result.get("decision") not in DECISIONS:
-        raise ValueError("agent returned an invalid decision")
-
-    substitutions = result.get("substitutions", [])
-    if not isinstance(substitutions, list) or not all(
-        isinstance(s, dict) and isinstance(s.get("from"), str) and isinstance(s.get("to"), str)
-        for s in substitutions
-    ):
-        raise ValueError("substitutions must be a list of {from, to} objects")
-    message = result.get("customer_message", "")
-    if not isinstance(message, str):
-        raise ValueError("customer_message must be a string")
-
-    return {
-        "decision": result["decision"],
-        "substitutions": substitutions,
-        "reasons": _str_list(result.get("reasons", []), "reasons"),
-        "customer_message": message,
-    }
+    return TriageDecision.model_validate_json(body).model_dump(by_alias=True)
 
 
 def verify_substitutions(triage: dict, customer_id: str) -> dict:

@@ -6,3 +6,4 @@ azure-identity
 mcp>=2,<3
 httpx<1
 tenacity
+pydantic>=2,<3
