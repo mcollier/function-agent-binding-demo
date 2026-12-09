@@ -1,0 +1,34 @@
+{
+    "extraKnownMarketplaces": {
+        "context7-marketplace": {
+            "source": {
+                "source": "github",
+                "repo": "upstash/context7"
+            }
+        },
+        "azure-skills": {
+            "source": {
+                "source": "github",
+                "repo": "microsoft/azure-skills"
+            }
+        },
+        "addy-agent-skills": {
+            "source": {
+                "source": "github",
+                "repo": "addyosmani/agent-skills"
+            }
+        },
+        "azure-functions-skills": {
+            "source": {
+                "source": "github",
+                "repo": "azure/azure-functions-skills"
+            }
+        }
+    },
+    "enabledPlugins": {
+        "context7@context7-marketplace": true,
+        "azure@azure-skills": true,
+        "azure-functions-skills@azure-functions-skills": true,
+        "agent-skills@addy-agent-skills": true
+    }
+}
