@@ -2,3 +2,7 @@ azure-functions
 azurefunctions-agents-extensions-agent-framework
 agent-framework-foundry
 azure-identity
+# The extension's [mcp] extra pins mcp<2, but agent-framework-core needs mcp>=2.
+mcp>=2,<3
+httpx<1
+tenacity
